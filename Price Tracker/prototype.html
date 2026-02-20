@@ -1,0 +1,767 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PriceTracker – Prototyp</title>
+  <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            zinc: {
+              750: '#323232',
+              850: '#1e1e1e',
+              950: '#0a0a0a',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body { background: #09090b; }
+    .line-clamp-2 {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #18181b; }
+    ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #52525b; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .animate-spin { animation: spin 1s linear infinite; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
+    .animate-fade-in { animation: fadeIn 0.15s ease-out; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.5} }
+    .animate-pulse { animation: pulse 2s cubic-bezier(0.4,0,0.6,1) infinite; }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useMemo, useEffect, useRef } = React;
+
+// ── Icons (inline SVG to avoid lucide dep) ─────────────────────────────────
+const Icon = ({ d, size = 16, strokeWidth = 2, className = '' }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round"
+    strokeLinejoin="round" className={className}>
+    {Array.isArray(d) ? d.map((p, i) => <path key={i} d={p} />) : <path d={d} />}
+  </svg>
+);
+const Icons = {
+  Search:      () => <Icon d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z" />,
+  Plus:        () => <Icon d="M12 5v14M5 12h14" />,
+  Trash:       () => <Icon d={["M3 6h18","M19 6l-1 14H6L5 6","M9 6V4h6v2"]} />,
+  Refresh:     ({spin}) => <Icon d="M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" className={spin ? 'animate-spin' : ''} />,
+  Download:    () => <Icon d={["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4","M7 10l5 5 5-5","M12 15V3"]} />,
+  Link:        () => <Icon d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3" />,
+  TrendUp:     () => <Icon d={["M22 7l-8.5 8.5-5-5L1 17","M15 7h7v7"]} />,
+  TrendDown:   () => <Icon d={["M22 17l-8.5-8.5-5 5L1 7","M15 17h7v-7"]} />,
+  Minus:       () => <Icon d="M5 12h14" />,
+  Cart:        () => <Icon d={["M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z","M3 6h18","M16 10a4 4 0 0 1-8 0"]} />,
+  Alert:       () => <Icon d={["M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z","M12 9v4","M12 17h.01"]} />,
+  Package:     () => <Icon d={["M16.5 9.4l-9-5.19","M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z","M3.27 6.96L12 12.01l8.73-5.05","M12 22.08V12"]} />,
+  ChevDown:    () => <Icon d="M6 9l6 6 6-6" />,
+  ChevUp:      () => <Icon d="M18 15l-6-6-6 6" />,
+  X:           () => <Icon d={["M18 6L6 18","M6 6l12 12"]} />,
+  Check:       () => <Icon d="M20 6L9 17l-5-5" />,
+  Star:        () => <Icon d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />,
+  Loader:      ({spin}) => <Icon d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" className={spin ? 'animate-spin' : ''} />,
+};
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+const fmt = v => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(v);
+const fmtDate = d => new Date(d).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+const encodeQ = q => encodeURIComponent(q);
+
+// ── Shop search URL builders (always-working search links) ────────────────
+const SEARCH_SHOPS = [
+  { name: 'Alternate',           url: q => `https://www.alternate.de/html/search.html?query=${encodeQ(q)}`,          scrapable: true  },
+  { name: 'Cyberport',           url: q => `https://www.cyberport.de/?q=${encodeQ(q)}`,                              scrapable: true  },
+  { name: 'Notebooksbilliger',   url: q => `https://www.notebooksbilliger.de/suche?q=${encodeQ(q)}`,                 scrapable: true  },
+  { name: 'Mindfactory',         url: q => `https://www.mindfactory.de/Search.aspx?q=${encodeQ(q)}`,                 scrapable: true  },
+  { name: 'Computeruniverse',    url: q => `https://www.computeruniverse.net/de/search?q=${encodeQ(q)}`,             scrapable: true  },
+  { name: 'Reichelt',            url: q => `https://www.reichelt.de/?ACTION=446&q=${encodeQ(q)}`,                    scrapable: true  },
+  { name: 'Voelkner',            url: q => `https://www.voelkner.de/search/search.html?query=${encodeQ(q)}`,         scrapable: true  },
+  { name: 'Jacob Elektronik',    url: q => `https://www.jacob.de/suche/index.html?search=${encodeQ(q)}`,             scrapable: true  },
+  { name: 'Amazon',              url: q => `https://www.amazon.de/s?k=${encodeQ(q)}`,                                scrapable: false },
+  { name: 'MediaMarkt',          url: q => `https://www.mediamarkt.de/de/search.html?query=${encodeQ(q)}`,           scrapable: false },
+  { name: 'Saturn',              url: q => `https://www.saturn.de/de/search.html?query=${encodeQ(q)}`,               scrapable: false },
+  { name: 'Otto',                url: q => `https://www.otto.de/suche/${encodeQ(q)}`,                                scrapable: false },
+];
+
+// ── Product suggestion DB ────────────────────────────────────────────────
+const PRODUCT_DB = [
+  { name: 'Sony Alpha 7 IV (ILCE-7M4)',              cat: 'Kamera',    price: 1899 },
+  { name: 'Sony Alpha 7R V (ILCE-7RM5)',             cat: 'Kamera',    price: 3399 },
+  { name: 'Sony Alpha 7C II',                        cat: 'Kamera',    price: 1799 },
+  { name: 'Canon EOS R6 Mark II',                    cat: 'Kamera',    price: 2099 },
+  { name: 'Canon EOS R5',                            cat: 'Kamera',    price: 3299 },
+  { name: 'Nikon Z6 III',                            cat: 'Kamera',    price: 2499 },
+  { name: 'Apple MacBook Pro 16" M4 Pro 36GB/512GB', cat: 'Notebook',  price: 2689 },
+  { name: 'Apple MacBook Pro 14" M4 16GB/512GB',     cat: 'Notebook',  price: 1799 },
+  { name: 'Apple MacBook Air 15" M3 16GB/512GB',     cat: 'Notebook',  price: 1549 },
+  { name: 'Lenovo ThinkPad X1 Carbon Gen 12',        cat: 'Notebook',  price: 1649 },
+  { name: 'Dell XPS 15 9530',                        cat: 'Notebook',  price: 1599 },
+  { name: 'ASUS ROG Zephyrus G16',                   cat: 'Notebook',  price: 1999 },
+  { name: 'Dell UltraSharp U3423WE 34"',             cat: 'Monitor',   price: 689  },
+  { name: 'LG UltraFine 27UN880-B 27" 4K',           cat: 'Monitor',   price: 449  },
+  { name: 'Samsung Odyssey G9 49"',                  cat: 'Monitor',   price: 1099 },
+  { name: 'Apple Studio Display 27"',                cat: 'Monitor',   price: 1499 },
+  { name: 'BenQ PD3220U 32" 4K',                     cat: 'Monitor',   price: 599  },
+  { name: 'Cisco Meraki MS250-48FP Switch',          cat: 'Netzwerk',  price: 4250 },
+  { name: 'Cisco Catalyst 9200L-48P',                cat: 'Netzwerk',  price: 3850 },
+  { name: 'Ubiquiti UniFi USW-Pro-48-PoE',           cat: 'Netzwerk',  price: 899  },
+  { name: 'Ubiquiti UniFi Dream Machine Pro',        cat: 'Netzwerk',  price: 399  },
+  { name: 'Ergotron LX Dual Monitor Arm',            cat: 'Zubehör',   price: 289  },
+  { name: 'Logitech MX Master 3S',                   cat: 'Zubehör',   price: 79   },
+  { name: 'Logitech MX Keys S',                      cat: 'Zubehör',   price: 89   },
+  { name: 'Apple Magic Keyboard Touch ID',           cat: 'Zubehör',   price: 109  },
+  { name: 'Jabra Evolve2 85 Headset',                cat: 'Zubehör',   price: 339  },
+  { name: 'Apple iPad Pro 13" M4 256GB',             cat: 'Tablet',    price: 1299 },
+  { name: 'Samsung Galaxy Tab S9 Ultra',             cat: 'Tablet',    price: 1099 },
+  { name: 'HP LaserJet Pro MFP 4102fdw',             cat: 'Drucker',   price: 349  },
+  { name: 'Brother MFC-L9570CDW',                    cat: 'Drucker',   price: 599  },
+  { name: 'Synology DS923+ NAS',                     cat: 'Storage',   price: 549  },
+  { name: 'QNAP TS-464 NAS',                         cat: 'Storage',   price: 499  },
+  { name: 'APC Smart-UPS 1500VA',                    cat: 'USV',       price: 599  },
+  { name: 'Eaton 5P 1550i',                          cat: 'USV',       price: 749  },
+  { name: 'iPhone 16 Pro 256GB',                     cat: 'Smartphone', price: 1199 },
+  { name: 'Samsung Galaxy S25 Ultra 256GB',          cat: 'Smartphone', price: 1399 },
+];
+
+const BENEFIT_BY_CAT = {
+  Kamera:     'Professionelle Bildqualität für Content-Produktion und Marketing – steigert die visuelle Unternehmenskommunikation nachhaltig.',
+  Notebook:   'Leistungsstarkes mobiles Arbeitsgerät für maximale Produktivität – zukunftssicher und zuverlässig im Dauereinsatz.',
+  Monitor:    'Ergonomisches Großdisplay reduziert Augenbelastung und steigert Effizienz durch mehr Arbeitsfläche und gestochen scharfe Darstellung.',
+  Netzwerk:   'Enterprise-Netzwerklösung für sichere, skalierbare Infrastruktur – sichert den reibungslosen Geschäftsbetrieb ab.',
+  Zubehör:    'Premium-Zubehör für ergonomisches Arbeiten – steigert Produktivität und beugt arbeitsbedingten Beschwerden vor.',
+  Tablet:     'Vielseitiges Gerät für mobile Präsentationen, digitale Notizen und kreative Arbeit – flexibel in jedem Kontext einsetzbar.',
+  Drucker:    'Zuverlässiger Bürodrucker spart durch niedrige Seitenkosten und hohe Druckgeschwindigkeit Zeit und Betriebskosten.',
+  Storage:    'Zentrales NAS-System schützt Unternehmensdaten, ermöglicht kollaboratives Arbeiten und sichert automatisch alle Endgeräte.',
+  USV:        'Unterbrechungsfreie Stromversorgung schützt kritische Hardware und Daten zuverlässig vor Stromausfällen und Spannungsschwankungen.',
+  Smartphone: 'Professionelles Smartphone für mobile Kommunikation, Dokumentation und ortsunabhängiges Arbeiten.',
+};
+
+// ── Simulated shop price results (in production: scraped from shops) ────────
+function simulateScrape(product) {
+  const base = product.netPrice || product.price || 999;
+  const scrapable = SEARCH_SHOPS.filter(s => s.scrapable);
+  const all = scrapable.map(shop => {
+    const variance = 0.95 + Math.random() * 0.12;
+    const price = +(base * variance).toFixed(2);
+    return { shop: shop.name, price, link: shop.url(product.name), live: true };
+  });
+  all.sort((a, b) => a.price - b.price);
+  return all;
+}
+
+// ── Initial demo data ────────────────────────────────────────────────────────
+const DEMO = [
+  {
+    id: 1, name: 'Sony Alpha 7 IV (ILCE-7M4)', qty: 1,
+    netPrice: 1849.00, previousPrice: 1899.00, costCenter: 'IT-Equipment',
+    benefit: BENEFIT_BY_CAT['Kamera'],
+    lastUpdated: '2026-02-19',
+    vendors: [
+      { shop: 'Alternate',         price: 1849.00, link: 'https://www.alternate.de/html/search.html?query=Sony+Alpha+7+IV', live: true  },
+      { shop: 'Notebooksbilliger', price: 1869.00, link: 'https://www.notebooksbilliger.de/suche?q=Sony+Alpha+7+IV',        live: true  },
+      { shop: 'Cyberport',         price: 1879.00, link: 'https://www.cyberport.de/?q=Sony+Alpha+7+IV',                    live: true  },
+      { shop: 'Amazon',            price: null,    link: 'https://www.amazon.de/s?k=Sony+Alpha+7+IV',                      live: false },
+    ],
+  },
+  {
+    id: 2, name: 'Apple MacBook Pro 16" M4 Pro 36GB/512GB', qty: 2,
+    netPrice: 2549.00, previousPrice: 2549.00, costCenter: 'IT-Equipment',
+    benefit: BENEFIT_BY_CAT['Notebook'],
+    lastUpdated: '2026-02-18',
+    vendors: [
+      { shop: 'Cyberport',         price: 2549.00, link: 'https://www.cyberport.de/?q=MacBook+Pro+16+M4+Pro',              live: true  },
+      { shop: 'Computeruniverse',  price: 2569.00, link: 'https://www.computeruniverse.net/de/search?q=MacBook+Pro+16+M4', live: true  },
+      { shop: 'Amazon',            price: null,    link: 'https://www.amazon.de/s?k=MacBook+Pro+16+M4+Pro',               live: false },
+    ],
+  },
+  {
+    id: 3, name: 'Dell UltraSharp U3423WE 34"', qty: 3,
+    netPrice: 649.00, previousPrice: 699.00, costCenter: 'Büroausstattung',
+    benefit: BENEFIT_BY_CAT['Monitor'],
+    lastUpdated: '2026-02-20',
+    vendors: [
+      { shop: 'Alternate',         price: 649.00, link: 'https://www.alternate.de/html/search.html?query=Dell+U3423WE',    live: true  },
+      { shop: 'Mindfactory',       price: 659.00, link: 'https://www.mindfactory.de/Search.aspx?q=Dell+U3423WE',          live: true  },
+      { shop: 'MediaMarkt',        price: null,   link: 'https://www.mediamarkt.de/de/search.html?query=Dell+U3423WE',    live: false },
+    ],
+  },
+  {
+    id: 4, name: 'Cisco Meraki MS250-48FP Switch', qty: 1,
+    netPrice: 4190.00, previousPrice: 4350.00, costCenter: 'Netzwerk-Infra',
+    benefit: BENEFIT_BY_CAT['Netzwerk'],
+    lastUpdated: '2026-02-17',
+    vendors: [
+      { shop: 'Alternate',        price: 4190.00, link: 'https://www.alternate.de/html/search.html?query=Cisco+Meraki+MS250-48FP', live: true  },
+      { shop: 'Jacob Elektronik', price: 4230.00, link: 'https://www.jacob.de/suche/index.html?search=Cisco+Meraki+MS250',         live: true  },
+      { shop: 'Computeruniverse', price: 4270.00, link: 'https://www.computeruniverse.net/de/search?q=Cisco+Meraki+MS250-48FP',   live: true  },
+    ],
+  },
+  {
+    id: 5, name: 'Ergotron LX Dual Monitor Arm', qty: 5,
+    netPrice: 269.00, previousPrice: 289.00, costCenter: 'Büroausstattung',
+    benefit: BENEFIT_BY_CAT['Zubehör'],
+    lastUpdated: '2026-02-20',
+    vendors: [
+      { shop: 'Alternate',   price: 269.00, link: 'https://www.alternate.de/html/search.html?query=Ergotron+LX+Dual', live: true  },
+      { shop: 'Voelkner',    price: 275.00, link: 'https://www.voelkner.de/search/search.html?query=Ergotron+LX+Dual',live: true  },
+      { shop: 'Amazon',      price: null,   link: 'https://www.amazon.de/s?k=Ergotron+LX+Dual+Monitor+Arm',          live: false },
+    ],
+  },
+];
+
+// ── Sub-components ────────────────────────────────────────────────────────────
+function PriceTag({ current, prev }) {
+  const d = current - prev;
+  const pct = prev ? ((d / prev) * 100).toFixed(1) : 0;
+  if (d < 0) return (
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400">
+      <Icons.TrendDown /> {pct}%
+    </span>);
+  if (d > 0) return (
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-red-500/15 text-red-400">
+      <Icons.TrendUp /> +{pct}%
+    </span>);
+  return (
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-zinc-800 text-zinc-500">
+      <Icons.Minus /> 0%
+    </span>);
+}
+
+function ComplianceBadge({ price, count }) {
+  if (price <= 3000) return null;
+  const ok = count >= 3;
+  return (
+    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold ${ok ? 'bg-sky-500/15 text-sky-400' : 'bg-amber-500/15 text-amber-400'}`}>
+      {ok ? <Icons.Check /> : <Icons.Alert />}
+      {ok ? `${count}/3 Händler` : `${count}/3 fehlt!`}
+    </span>);
+}
+
+function VendorDrawer({ vendors, open, onToggle, show }) {
+  if (!show) return null;
+  return (
+    <div className="mt-2">
+      <button onClick={onToggle}
+        className="text-xs text-sky-400 hover:text-sky-300 flex items-center gap-1 transition">
+        {open ? <Icons.ChevUp /> : <Icons.ChevDown />}
+        {open ? 'Händler ausblenden' : 'Händlervergleich'}
+      </button>
+      {open && (
+        <div className="mt-2 space-y-1 animate-fade-in">
+          {vendors.map((v, i) => (
+            <a key={i} href={v.link} target="_blank" rel="noreferrer"
+              className={`flex justify-between items-center text-xs px-3 py-2 rounded-lg transition hover:opacity-80 ${i === 0 ? 'bg-emerald-500/10 border border-emerald-500/20' : 'bg-zinc-800/70'}`}>
+              <span className="text-zinc-300 flex items-center gap-1.5">
+                {i === 0 && <Icons.Star />}
+                {v.shop}
+                {!v.live && <span className="text-zinc-500 text-xs">(Suche)</span>}
+              </span>
+              <span className={i === 0 ? 'font-bold text-emerald-400' : 'text-zinc-400'}>
+                {v.price ? fmt(v.price) : '→ Shop'}
+              </span>
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Live-Search Suggestions ──────────────────────────────────────────────────
+function Suggestions({ query, onPick }) {
+  const [results, setResults] = useState([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!query || query.length < 2) { setResults([]); return; }
+    setLoading(true);
+    const t = setTimeout(() => {
+      const q = query.toLowerCase();
+      setResults(PRODUCT_DB.filter(p => p.name.toLowerCase().includes(q) || p.cat.toLowerCase().includes(q)).slice(0, 8));
+      setLoading(false);
+    }, 280);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  if (query.length < 2) return null;
+
+  return (
+    <div className="absolute z-50 left-0 right-0 top-full mt-1 bg-zinc-800 border border-zinc-700 rounded-xl shadow-2xl overflow-hidden animate-fade-in">
+      {loading ? (
+        <div className="flex items-center justify-center gap-2 py-4 text-zinc-400 text-sm">
+          <Icons.Loader spin /> Suche läuft …
+        </div>
+      ) : results.length === 0 ? (
+        <div className="py-4 text-center text-zinc-500 text-sm">
+          Kein Treffer für „{query}" – du kannst das Produkt trotzdem manuell hinzufügen.
+        </div>
+      ) : (
+        <div className="max-h-64 overflow-y-auto divide-y divide-zinc-700/50">
+          {results.map((r, i) => (
+            <button key={i} onMouseDown={() => onPick(r)}
+              className="w-full flex items-center gap-3 px-4 py-3 hover:bg-zinc-700/60 transition text-left">
+              <div className="w-9 h-9 rounded-lg bg-zinc-700 flex items-center justify-center flex-shrink-0 text-zinc-400">
+                <Icons.Package />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-zinc-200 truncate">{r.name}</p>
+                <p className="text-xs text-zinc-500">{r.cat}</p>
+              </div>
+              <div className="text-right flex-shrink-0">
+                <p className="text-sm font-bold text-emerald-400">ab {fmt(r.price)}</p>
+                <p className="text-xs text-zinc-500">Richtwert</p>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="px-4 py-2 bg-zinc-900/60 text-xs text-zinc-600 flex items-center gap-1">
+        <Icons.Search /> Vorschläge · In der echten App via Shop-Scraper
+      </div>
+    </div>
+  );
+}
+
+// ── Add Modal ────────────────────────────────────────────────────────────────
+function AddModal({ onClose, onAdd }) {
+  const [tab, setTab] = useState('search');
+  const [query, setQuery] = useState('');
+  const [url, setUrl] = useState('');
+  const [qty, setQty] = useState(1);
+  const [cc, setCC] = useState('');
+  const [picked, setPicked] = useState(null);
+  const [showSug, setShowSug] = useState(true);
+  const ref = useRef();
+
+  const handlePick = (p) => { setPicked(p); setQuery(p.name); setShowSug(false); };
+
+  const canSubmit = query.trim().length > 0 || url.trim().length > 0;
+
+  const submit = () => {
+    const cat = picked?.cat || 'Zubehör';
+    const productName = picked?.name || query || 'Neues Produkt';
+    const initialPrice = picked?.price || 0;
+    onAdd({
+      id: Date.now(),
+      name: productName,
+      qty: Math.max(1, qty),
+      netPrice: initialPrice,
+      previousPrice: initialPrice,
+      costCenter: cc,
+      benefit: BENEFIT_BY_CAT[cat] || 'Wird nach Preisrecherche automatisch generiert.',
+      link: url || SEARCH_SHOPS[0].url(productName),
+      lastUpdated: new Date().toISOString().split('T')[0],
+      vendors: url ? [{ shop: 'Eigener Link', price: null, link: url, live: false }]
+                   : SEARCH_SHOPS.slice(0, 3).map(s => ({ shop: s.name, price: null, link: s.url(productName), live: false })),
+    });
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4"
+      onClick={onClose}>
+      <div className="bg-zinc-900 border border-zinc-700 rounded-2xl shadow-2xl w-full max-w-lg animate-fade-in"
+        onClick={e => e.stopPropagation()}>
+        {/* Header */}
+        <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-zinc-800">
+          <h2 className="text-lg font-bold text-zinc-100 flex items-center gap-2">
+            <span className="w-8 h-8 rounded-lg bg-emerald-500/15 flex items-center justify-center text-emerald-400">
+              <Icons.Plus />
+            </span>
+            Produkt hinzufügen
+          </h2>
+          <button onClick={onClose} className="text-zinc-500 hover:text-zinc-300 transition"><Icons.X /></button>
+        </div>
+
+        <div className="p-6 space-y-5">
+          {/* Tabs */}
+          <div className="flex gap-1 bg-zinc-800 p-1 rounded-lg">
+            {[['search','Produktname suchen'],['link','Shop-Link einfügen']].map(([v,l]) => (
+              <button key={v} onClick={() => setTab(v)}
+                className={`flex-1 py-1.5 text-sm font-medium rounded-md transition ${tab===v ? 'bg-zinc-700 text-zinc-100' : 'text-zinc-400 hover:text-zinc-300'}`}>
+                {l}
+              </button>
+            ))}
+          </div>
+
+          {tab === 'search' ? (
+            <div>
+              <label className="block text-xs font-medium text-zinc-400 mb-1.5 uppercase tracking-wide">Produktname</label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500"><Icons.Search /></span>
+                <input ref={ref} type="text" value={query}
+                  onChange={e => { setQuery(e.target.value); setPicked(null); setShowSug(true); }}
+                  onFocus={() => setShowSug(true)}
+                  onBlur={() => setTimeout(() => setShowSug(false), 150)}
+                  placeholder='z.B. "Sony A7 IV" oder "MacBook Pro 16 M4"'
+                  className="w-full pl-10 pr-4 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-zinc-200 placeholder-zinc-500 text-sm outline-none focus:border-sky-500/50 focus:ring-1 focus:ring-sky-500/30 transition" />
+                {showSug && <Suggestions query={query} onPick={handlePick} />}
+              </div>
+              {picked && (
+                <div className="mt-2 flex items-center gap-2 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-3 py-2 animate-fade-in">
+                  <span className="text-emerald-400"><Icons.Check /></span>
+                  <div>
+                    <p className="text-sm font-medium text-emerald-300">{picked.name}</p>
+                    <p className="text-xs text-zinc-400">{picked.cat} · Richtwert {fmt(picked.price)}</p>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-medium text-zinc-400 mb-1.5 uppercase tracking-wide">Produkt-URL</label>
+              <input type="url" value={url} onChange={e => setUrl(e.target.value)}
+                placeholder="https://www.alternate.de/... oder https://www.amazon.de/dp/..."
+                className="w-full px-4 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-zinc-200 placeholder-zinc-500 text-sm outline-none focus:border-sky-500/50 focus:ring-1 focus:ring-sky-500/30 transition" />
+              <p className="mt-1.5 text-xs text-zinc-500">Alternate, Cyberport, NBB, Mindfactory, Amazon, MediaMarkt …</p>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-zinc-400 mb-1.5 uppercase tracking-wide">Menge</label>
+              <input type="number" min={1} value={qty} onChange={e => setQty(+e.target.value)}
+                className="w-full px-3 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-zinc-200 text-sm outline-none focus:border-sky-500/50 transition" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-zinc-400 mb-1.5 uppercase tracking-wide">Kostenstelle</label>
+              <input type="text" value={cc} onChange={e => setCC(e.target.value)} placeholder="z.B. IT-Equipment"
+                className="w-full px-3 py-2.5 bg-zinc-800 border border-zinc-700 rounded-xl text-zinc-200 placeholder-zinc-500 text-sm outline-none focus:border-sky-500/50 transition" />
+            </div>
+          </div>
+
+          <button onClick={submit} disabled={!canSubmit}
+            className={`w-full py-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 transition ${canSubmit ? 'bg-emerald-600 hover:bg-emerald-500 text-white' : 'bg-zinc-800 text-zinc-600 cursor-not-allowed'}`}>
+            <Icons.Plus /> Hinzufügen & Preise suchen
+          </button>
+
+          <p className="text-center text-xs text-zinc-600">
+            Preise werden automatisch von Alternate, Cyberport, NBB und 5 weiteren Shops ermittelt
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Excel Export (client-side CSV as fallback, XLSX in real app) ─────────────
+function exportCSV(products) {
+  const rows = [
+    ['Produkt','Menge','Netto-Preis (€)','Gesamtpreis (€)','Kostenstelle','Günstigster Shop','Preis-Änderung (%)','Update','Produktlink','Nutzen/Vorteil'],
+    ...products.map(p => {
+      const best = p.vendors.find(v => v.price) || {};
+      const change = p.previousPrice ? (((p.netPrice - p.previousPrice) / p.previousPrice) * 100).toFixed(1) : '0';
+      return [
+        p.name, p.qty,
+        p.netPrice.toFixed(2).replace('.', ','),
+        (p.netPrice * p.qty).toFixed(2).replace('.', ','),
+        p.costCenter,
+        best.shop || '',
+        change + '%',
+        p.lastUpdated,
+        best.link || '',
+        p.benefit,
+      ];
+    })
+  ];
+  const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(';')).join('\n');
+  const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `PriceTracker_${new Date().toISOString().split('T')[0]}.csv`;
+  a.click();
+}
+
+// ── Main App ─────────────────────────────────────────────────────────────────
+function App() {
+  const [products, setProducts] = useState(DEMO);
+  const [showModal, setShowModal] = useState(false);
+  const [filter, setFilter] = useState('');
+  const [openVendors, setOpenVendors] = useState({});
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshingIds, setRefreshingIds] = useState([]);
+  const [sortField, setSortField] = useState(null);
+  const [sortDir, setSortDir] = useState('asc');
+
+  const toggleVendors = id => setOpenVendors(p => ({ ...p, [id]: !p[id] }));
+  const remove = id => setProducts(p => p.filter(x => x.id !== id));
+  const addProduct = p => setProducts(prev => [...prev, p]);
+
+  // Simulate "Preise aktualisieren" – in production: calls /api/scrape
+  const refreshAll = () => {
+    setRefreshing(true);
+    setRefreshingIds(products.map(p => p.id));
+    let done = 0;
+    products.forEach(p => {
+      setTimeout(() => {
+        const newVendors = simulateScrape(p);
+        const best = newVendors[0];
+        setProducts(prev => prev.map(x =>
+          x.id !== p.id ? x : {
+            ...x, previousPrice: x.netPrice, netPrice: best.price,
+            vendors: newVendors.slice(0, x.netPrice > 3000 ? 5 : 3),
+            lastUpdated: new Date().toISOString().split('T')[0],
+          }
+        ));
+        setRefreshingIds(prev => prev.filter(id => id !== p.id));
+        done++;
+        if (done === products.length) setRefreshing(false);
+      }, 600 + Math.random() * 1400);
+    });
+  };
+
+  const handleSort = f => {
+    if (sortField === f) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
+    else { setSortField(f); setSortDir('asc'); }
+  };
+
+  const list = useMemo(() => {
+    let l = products;
+    if (filter) { const q = filter.toLowerCase(); l = l.filter(p => p.name.toLowerCase().includes(q) || (p.costCenter||'').toLowerCase().includes(q)); }
+    if (sortField) l = [...l].sort((a,b) => {
+      let va = a[sortField], vb = b[sortField];
+      if (typeof va === 'string') { va = va.toLowerCase(); vb = vb.toLowerCase(); }
+      return sortDir === 'asc' ? (va < vb ? -1 : va > vb ? 1 : 0) : (va > vb ? -1 : va < vb ? 1 : 0);
+    });
+    return l;
+  }, [products, filter, sortField, sortDir]);
+
+  const totalNet = products.reduce((s,p) => s + p.netPrice * p.qty, 0);
+  const totalUnits = products.reduce((s,p) => s + p.qty, 0);
+  const compItems = products.filter(p => p.netPrice > 3000);
+  const compOk = compItems.every(p => p.vendors.filter(v=>v.live).length >= 3);
+
+  const SortBtn = ({ f, label }) => (
+    <button onClick={() => handleSort(f)}
+      className="flex items-center gap-1 hover:text-zinc-300 transition group">
+      {label}
+      <span className={`transition ${sortField === f ? 'text-sky-400' : 'text-zinc-700 group-hover:text-zinc-500'}`}>
+        {sortField === f && sortDir === 'desc' ? <Icons.ChevDown /> : <Icons.ChevUp />}
+      </span>
+    </button>
+  );
+
+  return (
+    <div className="min-h-screen bg-zinc-950 text-zinc-200 font-sans">
+      {/* ── Header ── */}
+      <header className="sticky top-0 z-40 bg-zinc-900/90 backdrop-blur-xl border-b border-zinc-800">
+        <div className="max-w-screen-xl mx-auto px-5 py-3.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500 to-blue-700 flex items-center justify-center shadow-lg shadow-sky-500/20">
+              <Icons.Cart />
+            </div>
+            <div>
+              <h1 className="text-base font-bold text-zinc-100 leading-tight">PriceTracker</h1>
+              <p className="text-xs text-zinc-500">Einkaufs-Dashboard</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button onClick={refreshAll} disabled={refreshing}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition ${refreshing ? 'bg-zinc-800 text-zinc-500 cursor-wait' : 'bg-sky-600 hover:bg-sky-500 text-white shadow-md shadow-sky-600/25'}`}>
+              <Icons.Refresh spin={refreshing} />
+              {refreshing ? 'Aktualisiere …' : 'Preise aktualisieren'}
+            </button>
+            <button onClick={() => setShowModal(true)}
+              className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-sm font-medium transition shadow-md shadow-emerald-600/25">
+              <Icons.Plus /> Produkt
+            </button>
+            <button onClick={() => exportCSV(products)}
+              className="flex items-center gap-2 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-300 rounded-xl text-sm font-medium transition">
+              <Icons.Download /> Excel
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-screen-xl mx-auto px-5 py-6 space-y-5">
+        {/* ── KPI Cards ── */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {[
+            { label: 'Produkte',            value: products.length, sub: `${totalUnits} Einheiten` },
+            { label: 'Gesamtwert (Netto)',   value: fmt(totalNet),   sub: 'Alle Positionen × Menge' },
+            {
+              label: 'Compliance',
+              value: compItems.length > 0 ? (compOk ? '✓ OK' : '⚠ Prüfen') : '– Keine >3k€',
+              sub: `${compItems.length} Artikel über 3.000 € netto`,
+              color: compItems.length > 0 ? (compOk ? 'text-emerald-400' : 'text-amber-400') : 'text-zinc-500',
+            },
+            {
+              label: 'Letztes Update',
+              value: products.length ? fmtDate(products.reduce((a,b)=>a.lastUpdated>b.lastUpdated?a:b).lastUpdated) : '–',
+              sub: 'Aktuellster Datensatz',
+            },
+          ].map((c, i) => (
+            <div key={i} className="bg-zinc-900/70 border border-zinc-800 rounded-2xl p-4">
+              <p className="text-xs text-zinc-500 uppercase tracking-wider font-medium">{c.label}</p>
+              <p className={`text-2xl font-bold mt-1 ${c.color || 'text-zinc-100'}`}>{c.value}</p>
+              <p className="text-xs text-zinc-600 mt-0.5">{c.sub}</p>
+            </div>
+          ))}
+        </div>
+
+        {/* ── Search filter ── */}
+        <div className="relative">
+          <span className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500"><Icons.Search /></span>
+          <input type="text" value={filter} onChange={e => setFilter(e.target.value)}
+            placeholder="Produkte oder Kostenstellen filtern …"
+            className="w-full pl-11 pr-4 py-3 bg-zinc-900/70 border border-zinc-800 rounded-2xl text-zinc-200 placeholder-zinc-500 text-sm outline-none focus:border-sky-500/30 focus:ring-1 focus:ring-sky-500/20 transition" />
+        </div>
+
+        {/* ── Table ── */}
+        <div className="bg-zinc-900/70 border border-zinc-800 rounded-2xl overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="border-b border-zinc-800 text-xs text-zinc-500 uppercase tracking-wider">
+                  <th className="w-12 px-4 py-3"></th>
+                  <th className="text-left px-4 py-3"><SortBtn f="name" label="Produkt" /></th>
+                  <th className="text-center px-4 py-3">Menge</th>
+                  <th className="text-right px-4 py-3"><SortBtn f="netPrice" label="Netto" /></th>
+                  <th className="text-right px-4 py-3">Gesamt</th>
+                  <th className="text-center px-4 py-3">Kostenstelle</th>
+                  <th className="text-center px-4 py-3">Preisändg.</th>
+                  <th className="text-center px-4 py-3">Update</th>
+                  <th className="w-12 px-4 py-3"></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-800/60">
+                {list.map(p => {
+                  const isLoading = refreshingIds.includes(p.id);
+                  const liveVendors = p.vendors.filter(v => v.live);
+                  return (
+                    <tr key={p.id} className={`group transition ${isLoading ? 'animate-pulse opacity-60' : 'hover:bg-zinc-800/30'}`}>
+                      {/* Thumbnail placeholder */}
+                      <td className="px-4 py-4">
+                        <div className="w-11 h-11 rounded-xl bg-zinc-800 border border-zinc-700/50 flex items-center justify-center text-zinc-600">
+                          <Icons.Package />
+                        </div>
+                      </td>
+                      {/* Product */}
+                      <td className="px-4 py-4 max-w-sm">
+                        <p className="font-semibold text-zinc-100 text-sm">{p.name}</p>
+                        <p className="text-xs text-zinc-500 mt-0.5 line-clamp-2 leading-relaxed">{p.benefit}</p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                          {liveVendors[0] && (
+                            <a href={liveVendors[0].link} target="_blank" rel="noreferrer"
+                              className="text-xs text-sky-400 hover:text-sky-300 flex items-center gap-0.5 transition">
+                              <Icons.Link /> {liveVendors[0].shop}
+                            </a>
+                          )}
+                          <ComplianceBadge price={p.netPrice} count={liveVendors.length} />
+                        </div>
+                        <VendorDrawer vendors={p.vendors} open={openVendors[p.id]}
+                          onToggle={() => toggleVendors(p.id)} show={p.netPrice > 3000 || p.vendors.length > 1} />
+                      </td>
+                      {/* Qty */}
+                      <td className="text-center px-4 py-4">
+                        <span className="inline-flex items-center justify-center w-8 h-8 bg-zinc-800 border border-zinc-700/50 rounded-lg text-sm font-medium text-zinc-300">
+                          {p.qty}
+                        </span>
+                      </td>
+                      {/* Net price */}
+                      <td className="text-right px-4 py-4">
+                        <span className="font-semibold text-zinc-200 text-sm">{fmt(p.netPrice)}</span>
+                      </td>
+                      {/* Total */}
+                      <td className="text-right px-4 py-4">
+                        <span className="font-bold text-zinc-100 text-sm">{fmt(p.netPrice * p.qty)}</span>
+                      </td>
+                      {/* Cost center */}
+                      <td className="text-center px-4 py-4">
+                        <span className="inline-block px-2.5 py-1 bg-zinc-800 border border-zinc-700/50 rounded-lg text-xs text-zinc-400 font-medium">
+                          {p.costCenter || '—'}
+                        </span>
+                      </td>
+                      {/* Change */}
+                      <td className="text-center px-4 py-4">
+                        <PriceTag current={p.netPrice} prev={p.previousPrice} />
+                      </td>
+                      {/* Date */}
+                      <td className="text-center px-4 py-4">
+                        <span className="text-xs text-zinc-500">{fmtDate(p.lastUpdated)}</span>
+                      </td>
+                      {/* Delete */}
+                      <td className="text-center px-4 py-4">
+                        <button onClick={() => remove(p.id)}
+                          className="p-2 text-zinc-700 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition opacity-0 group-hover:opacity-100">
+                          <Icons.Trash />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {list.length === 0 && (
+                  <tr><td colSpan={9} className="py-16 text-center">
+                    <div className="text-zinc-700 flex flex-col items-center gap-2">
+                      <Icons.Package />
+                      <p className="text-sm">Keine Produkte gefunden</p>
+                    </div>
+                  </td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          {/* Footer */}
+          <div className="border-t border-zinc-800 px-5 py-3 flex justify-between items-center bg-zinc-900/40">
+            <span className="text-xs text-zinc-600">{list.length} / {products.length} Positionen</span>
+            <span className="text-sm font-bold text-zinc-200">Netto gesamt: {fmt(totalNet)}</span>
+          </div>
+        </div>
+
+        {/* ── Compliance note ── */}
+        <div className="bg-sky-500/5 border border-sky-500/15 rounded-2xl p-4">
+          <p className="text-sm font-semibold text-sky-300 flex items-center gap-2 mb-1">
+            <Icons.Alert /> Compliance-Hinweis
+          </p>
+          <p className="text-xs text-zinc-400 leading-relaxed">
+            Artikel mit einem Netto-Einzelpreis über 3.000 € erfordern mindestens 3 Händlerangebote (Compliance-Pflicht).
+            Die App recherchiert automatisch die günstigsten Angebote von Alternate, Jacob, Computeruniverse u.w. und listet sie mit direkten Shop-Links auf.
+          </p>
+        </div>
+
+        {/* ── Shop note ── */}
+        <div className="bg-zinc-900/40 border border-zinc-800 rounded-2xl p-4">
+          <p className="text-xs font-semibold text-zinc-400 mb-2 uppercase tracking-wide">Aktive Preisquellen</p>
+          <div className="flex flex-wrap gap-2">
+            {SEARCH_SHOPS.map(s => (
+              <span key={s.name}
+                className={`text-xs px-2.5 py-1 rounded-lg border font-medium ${s.scrapable ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' : 'bg-zinc-800 border-zinc-700 text-zinc-500'}`}>
+                {s.name} {s.scrapable ? '● live' : '○ Link'}
+              </span>
+            ))}
+          </div>
+          <p className="text-xs text-zinc-600 mt-2">
+            ● live = Preis wird automatisch gescrapt  ·  ○ Link = Suchlink zum manuellen Klick
+          </p>
+        </div>
+
+        <footer className="text-center py-4 text-xs text-zinc-700">
+          PriceTracker · Interaktiver Prototyp · Echte Preise via Shop-Scraper in der Next.js-App
+        </footer>
+      </main>
+
+      {showModal && <AddModal onClose={() => setShowModal(false)} onAdd={addProduct} />}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
